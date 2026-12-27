@@ -3,6 +3,7 @@
 # Virker paa Debian 12 (bookworm) og 13 (trixie). Idempotent: kan kjoeres om igjen uten skade.
 #
 # Gjoer:
+#   - reparerer en eventuell avbrutt dpkg-tilstand (dpkg --configure -a)
 #   - installerer git (trengs for homelab-workflowen: git pull) og unattended-upgrades
 #   - fjerner gamle kjerner og ubrukte avhengigheter automatisk
 #   - begrenser systemd-journalen til en fast stoerrelse
@@ -91,8 +92,23 @@ install_pakker() {
         return 0
     fi
     logg "installerer: ${mangler[*]}"
-    DEBIAN_FRONTEND=noninteractive apt-get update -qq || { feil "apt-get update feilet"; return 1; }
-    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "${mangler[@]}" || { feil "install feilet"; return 1; }
+    DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 update -qq || { feil "apt-get update feilet"; return 1; }
+    DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 install -y -qq "${mangler[@]}" || { feil "install feilet"; return 1; }
+}
+
+# --- Reparer en eventuell avbrutt dpkg-tilstand (vanlig etter en avbrutt oppdatering) ---
+reparer_dpkg() {
+    if [ "$TORR" = "1" ] || [ -n "$ROT" ]; then
+        logg "[torr] hopper over dpkg --configure -a"
+        return 0
+    fi
+    # Trygt og idempotent: gjoer ingenting hvis alt er i orden.
+    if DEBIAN_FRONTEND=noninteractive dpkg --configure -a; then
+        logg "dpkg-tilstand i orden"
+        return 0
+    fi
+    feil "dpkg --configure -a klarte ikke rydde opp helt"
+    return 1
 }
 
 # --- 2-4. Skriv konfigurasjonen ---
@@ -143,8 +159,8 @@ rydd_na() {
         return 0
     fi
     logg "fjerner gamle kjerner og ubrukte pakker (autoremove --purge)"
-    DEBIAN_FRONTEND=noninteractive apt-get autoremove --purge -y -qq || { feil "autoremove feilet"; return 1; }
-    apt-get autoclean -qq || true
+    DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 autoremove --purge -y -qq || { feil "autoremove feilet"; return 1; }
+    apt-get -o DPkg::Lock::Timeout=300 autoclean -qq || true
 }
 
 # --- 7. Tørrtest at oppsettet er gyldig ---
@@ -166,6 +182,7 @@ test_unattended() {
 logg "Starter oppsett av selvvedlikehold."
 logg "Innstillinger: AUTO_REBOOT=$AUTO_REBOOT REBOOT_TID=$REBOOT_TID AUTO_UPDATES=$AUTO_UPDATES JOURNAL_MAKS=$JOURNAL_MAKS"
 
+reparer_dpkg     || feilet=1
 install_pakker   || feilet=1
 sett_opp_konfig  || feilet=1
 aktiver_journald || feilet=1
