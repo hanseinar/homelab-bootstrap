@@ -1,6 +1,6 @@
 #!/bin/bash
-# vedlikehold-oppsett: setter opp automatisk selvvedlikehold paa en Debian-maskin.
-# Virker paa Debian 12 (bookworm) og 13 (trixie). Idempotent: kan kjoeres om igjen uten skade.
+# vedlikehold-oppsett: setter opp automatisk selvvedlikehold paa en Debian- eller Ubuntu-maskin.
+# Virker paa Debian 12 (bookworm) og 13 (trixie), og Ubuntu 24.04 (noble). Idempotent: kan kjoeres om igjen uten skade.
 #
 # Gjoer:
 #   - reparerer en eventuell avbrutt dpkg-tilstand (dpkg --configure -a)
@@ -43,20 +43,24 @@ if [ "$TORR" != "1" ] && [ "$(id -u)" -ne 0 ]; then
     exit 1
 fi
 
-# --- Sjekk: er dette Debian, og hvilken utgave? ---
+# --- Sjekk: er dette Debian eller Ubuntu, og hvilken utgave? ---
 OSREL="${ROT}/etc/os-release"
 if [ ! -r "$OSREL" ]; then
-    feil "Finner ikke $OSREL. Er dette Debian?"
+    feil "Finner ikke $OSREL. Er dette Debian eller Ubuntu?"
     exit 1
 fi
 # shellcheck disable=SC1090
 . "$OSREL"
-if [ "${ID:-}" != "debian" ]; then
-    feil "Dette scriptet er for Debian (fant ID=${ID:-ukjent})."
-    exit 1
-fi
+case "${ID:-}" in
+    debian) DISTRO="Debian"; PAKKER=(git unattended-upgrades apt-listchanges) ;;
+    ubuntu) DISTRO="Ubuntu"; PAKKER=(git unattended-upgrades) ;;
+    *)
+        feil "Dette scriptet er for Debian og Ubuntu (fant ID=${ID:-ukjent})."
+        exit 1
+        ;;
+esac
 KODENAVN="${VERSION_CODENAME:-ukjent}"
-logg "Debian $KODENAVN (${VERSION_ID:-?}) oppdaget."
+logg "$DISTRO $KODENAVN (${VERSION_ID:-?}) oppdaget."
 
 # --- Idempotent filskriving: skriv bare naar innholdet faktisk endres ---
 skriv_fil() {
@@ -75,16 +79,16 @@ skriv_fil() {
     logg "skrev:   $sti"
 }
 
-# --- 1. Installer unattended-upgrades + apt-listchanges ---
+# --- 1. Installer pakkene som mangler ---
 install_pakker() {
     local mangler=() p
-    for p in git unattended-upgrades apt-listchanges; do
+    for p in "${PAKKER[@]}"; do
         if ! dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -q "install ok installed"; then
             mangler+=("$p")
         fi
     done
     if [ "${#mangler[@]}" -eq 0 ]; then
-        logg "pakker paa plass: git, unattended-upgrades, apt-listchanges"
+        logg "pakker paa plass: ${PAKKER[*]}"
         return 0
     fi
     if [ "$TORR" = "1" ] || [ -n "$ROT" ]; then
@@ -120,7 +124,7 @@ APT::Periodic::Unattended-Upgrade "1";
 APT::Periodic::AutocleanInterval "7";' || return 1
 
     # Rydding + reboot-policy. Egen fil (52) som overstyrer 50unattended-upgrades der noeklene er like.
-    # Debians 50unattended-upgrades slaar paa -security som standard, saa det trenger vi ikke sette her.
+    # 50unattended-upgrades slaar paa -security som standard i begge, saa det trenger vi ikke sette her.
     local konf
     konf="Unattended-Upgrade::Remove-Unused-Kernel-Packages \"true\";
 Unattended-Upgrade::Remove-New-Unused-Dependencies \"true\";
@@ -129,10 +133,18 @@ Unattended-Upgrade::Automatic-Reboot \"${AUTO_REBOOT}\";
 Unattended-Upgrade::Automatic-Reboot-Time \"${REBOOT_TID}\";"
     if [ "$AUTO_UPDATES" = "true" ]; then
         # Legg til -updates (punktutgaver) i tillegg til -security. Appenderes til lista fra 50-fila.
-        konf="${konf}
+        # Debian og Ubuntu bruker hver sin liste der.
+        if [ "$DISTRO" = "Ubuntu" ]; then
+            konf="${konf}
+Unattended-Upgrade::Allowed-Origins {
+    \"\${distro_id}:\${distro_codename}-updates\";
+};"
+        else
+            konf="${konf}
 Unattended-Upgrade::Origins-Pattern {
     \"origin=Debian,codename=\${distro_codename}-updates\";
 };"
+        fi
     fi
     skriv_fil /etc/apt/apt.conf.d/52homelab-vedlikehold "$konf" || return 1
 

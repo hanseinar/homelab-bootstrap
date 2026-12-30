@@ -5,7 +5,7 @@ kjøres FØR maskinen har det private `homelab`-repoet. Ingen hemmeligheter her.
 
 ## vedlikehold-oppsett.sh
 
-Setter opp automatisk selvvedlikehold på en Debian-maskin (12 eller 13):
+Setter opp automatisk selvvedlikehold på Debian (12 eller 13) og Ubuntu (24.04):
 installerer git og unattended-upgrades, fjerner gamle kjerner og ubrukte
 pakker, og begrenser journald-loggen. Idempotent, kan kjøres om igjen.
 
